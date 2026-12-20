@@ -27,38 +27,7 @@ public class StepCounterService extends Service implements SensorEventListener {
     private Sensor stepCounterSensor;
     private long stepCount = 0;
     private boolean isCounting = false;
-    private long lastLogTime = 0;
-    private static final long LOG_INTERVAL = 2000;
-
-    // === Ensemble timing window ===
-    // Every 1 second we evaluate all sources and advance steps by at most 1
-    // (or by the step-detector delta if it reported more).
-    private static final long ENSEMBLE_WINDOW_MS = 1000;
-    private long windowStartTime = 0;
-
-    // --- Accelerometer peak detection (horizontal + vertical) ---
-    private float[] gravity = new float[3];
-    private static final float ALPHA = 0.8f;
-    private static final int MAG_BUFFER_SIZE = 20; // ~20 samples at GAME rate ≈ window
-    private final float[] magnitudeBuffer = new float[MAG_BUFFER_SIZE];
-    private int magBufIdx = 0;
-    private boolean magBufFilled = false;
-    private float prevSmoothed = 0;
-    private float prevPrevSmoothed = 0;
-    private int accelPeakCountInWindow = 0;  // number of smoothed peaks in the window
-    private static final float HORIZONTAL_PEAK_THRESHOLD = 1.2f;  // raised to reduce hand-shake false positives
-
-    // --- Step Counter sensor (cumulative since reboot) ---
-    private boolean useStepCounter = false;
-    private long initialStepCounterValue = -1;
-    private boolean initialValueSet = false;
-    private long lastKnownStepCounterSteps = 0; // steps derived from counter at window start
-    private boolean stepCounterIncreasedInWindow = false;
-    private long stepCounterDeltaInWindow = 0;
-
-    // --- Step Detector sensor (event-based) ---
-    private boolean useStepDetector = false;
-    private int stepDetectorEventsInWindow = 0;
+    private StepTracker tracker;
 
     public class LocalBinder extends Binder {
         StepCounterService getService() {
@@ -79,26 +48,9 @@ public class StepCounterService extends Service implements SensorEventListener {
             return;
         }
         
-        // Always grab accelerometer (required for horizontal peak detection)
         accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
-        
-        // Try to get step detector and step counter too (ensemble uses all available)
         stepDetectorSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_DETECTOR);
-        stepCounterSensor  = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
-        
-        useStepDetector = (stepDetectorSensor != null);
-        useStepCounter  = (stepCounterSensor  != null);
-        
-        StringBuilder sb = new StringBuilder("Ensemble sensors: accel=");
-        sb.append(accelerometerSensor != null);
-        sb.append(", stepDetector=").append(useStepDetector);
-        sb.append(", stepCounter=").append(useStepCounter);
-        LogFileWriter.logInfo(this, TAG, sb.toString());
-
-        if (accelerometerSensor == null && !useStepDetector && !useStepCounter) {
-            LogFileWriter.logError(this, TAG, "No step counting sensors found — stopping");
-            stopSelf();
-        }
+        stepCounterSensor = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
     }
 
     private void createNotificationChannel() {
@@ -123,137 +75,26 @@ public class StepCounterService extends Service implements SensorEventListener {
     @Override
     public void onSensorChanged(SensorEvent event) {
         if (!isCounting || event == null) return;
-        
-        long now = System.currentTimeMillis();
-        boolean shouldLog = (now - lastLogTime) >= LOG_INTERVAL;
-        if (shouldLog) lastLogTime = now;
-        
-        // Initialise window on first event
-        if (windowStartTime == 0) {
-            windowStartTime = now;
-        }
-        
-        // --- Accumulate evidence within the current 500 ms window ---
-        
-        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            processAccelerometer(event);
-        }
-        
-        if (useStepDetector && event.sensor.getType() == Sensor.TYPE_STEP_DETECTOR) {
-            if (event.values[0] == 1.0f) {
-                stepDetectorEventsInWindow++;
-            }
-        }
-        
-        if (useStepCounter && event.sensor.getType() == Sensor.TYPE_STEP_COUNTER) {
-            long raw = (long) event.values[0];
-            if (!initialValueSet) {
-                initialStepCounterValue = raw;
-                initialValueSet = true;
-                lastKnownStepCounterSteps = 0;
-            } else {
-                long derived = raw - initialStepCounterValue;
-                if (derived < 0) { // reboot
-                    initialStepCounterValue = raw;
-                    derived = 0;
-                }
-                if (derived > lastKnownStepCounterSteps) {
-                    stepCounterDeltaInWindow += (derived - lastKnownStepCounterSteps);
-                    stepCounterIncreasedInWindow = true;
-                    lastKnownStepCounterSteps = derived;
-                }
-            }
-        }
-        
-        // --- End of window? Evaluate and advance step count ---
-        if ((now - windowStartTime) >= ENSEMBLE_WINDOW_MS) {
-            evaluateWindow(shouldLog);
-            // Reset window
-            windowStartTime = now;
-            accelPeakCountInWindow = 0;
-            stepDetectorEventsInWindow = 0;
-            stepCounterIncreasedInWindow = false;
-            stepCounterDeltaInWindow = 0;
-        }
-    }
 
-    /**
-     * Evaluate one 1-second ensemble window.
-     *  - If step detector fired, trust its count (usually 1).
-     *  - Else if accelerometer detected at least 1 smoothed local peak
-     *    OR step counter increased → +1.
-     */
-    private void evaluateWindow(boolean shouldLog) {
-        int increment = 0;
-        String source = "";
-        
-        if (stepDetectorEventsInWindow > 0) {
-            increment = stepDetectorEventsInWindow;
-            source = "stepDetector(" + increment + ")";
-        } else if (accelPeakCountInWindow >= 1 || stepCounterIncreasedInWindow) {
-            // Require at least 1 real smoothed peak from accelerometer, or step counter says so
-            increment = 1;
-            source = (accelPeakCountInWindow >= 1) ? "accelPeak(" + accelPeakCountInWindow + ")" : "stepCounter";
-            if (accelPeakCountInWindow >= 1 && stepCounterIncreasedInWindow) source = "accelPeak+stepCounter";
+        switch (event.sensor.getType()) {
+            case Sensor.TYPE_STEP_DETECTOR:
+                if (event.values[0] == 1f) tracker.detect(event.timestamp);
+                break;
+            case Sensor.TYPE_STEP_COUNTER:
+                tracker.counter(event.timestamp, event.values[0]);
+                break;
+            case Sensor.TYPE_ACCELEROMETER:
+                tracker.motion(event.timestamp, event.values[0], event.values[1], event.values[2]);
+                break;
+            default:
+                return;
         }
-        
-        if (increment > 0) {
-            stepCount += increment;
-            if (shouldLog) {
-                LogFileWriter.logInfo(this, TAG, String.format(
-                    "Ensemble step: +%d (%s) total=%d", increment, source, stepCount));
-            }
-            if (stepCount >= 10) {
-                onTargetReached();
-            }
-        }
-    }
 
-    /**
-     * Process accelerometer readings to detect local peaks.
-     * Uses horizontal (X, Y) and also checks vertical (Y-axis) movement.
-     * A peak is a point where the smoothed magnitude exceeds both its neighbours
-     * and is above HORIZONTAL_PEAK_THRESHOLD.
-     */
-    private void processAccelerometer(SensorEvent event) {
-        // Low-pass filter to isolate gravity
-        gravity[0] = ALPHA * gravity[0] + (1 - ALPHA) * event.values[0];
-        gravity[1] = ALPHA * gravity[1] + (1 - ALPHA) * event.values[1];
-        gravity[2] = ALPHA * gravity[2] + (1 - ALPHA) * event.values[2];
-        
-        // Linear acceleration (remove gravity) — include X, Y, and Z
-        float ax = event.values[0] - gravity[0];
-        float ay = event.values[1] - gravity[1];
-        float az = event.values[2] - gravity[2];
-        
-        // Full magnitude including vertical component for walking detection
-        float rawMag = (float) Math.sqrt(ax * ax + ay * ay + az * az);
-        
-        // Smooth with circular buffer
-        magnitudeBuffer[magBufIdx] = rawMag;
-        magBufIdx = (magBufIdx + 1) % MAG_BUFFER_SIZE;
-        if (magBufIdx == 0) magBufFilled = true;
-        
-        int count = magBufFilled ? MAG_BUFFER_SIZE : magBufIdx;
-        if (count < 3) {
-            prevPrevSmoothed = prevSmoothed;
-            prevSmoothed = rawMag;
-            return;
-        }
-        
-        float sum = 0;
-        for (int i = 0; i < count; i++) sum += magnitudeBuffer[i];
-        float smoothed = sum / count;
-        
-        // Local peak: previous smoothed value is greater than both its neighbours
-        // and above the threshold — this filters out hand shaking noise
-        if (prevSmoothed > prevPrevSmoothed && prevSmoothed > smoothed
-                && prevSmoothed > HORIZONTAL_PEAK_THRESHOLD) {
-            accelPeakCountInWindow++;
-        }
-        
-        prevPrevSmoothed = prevSmoothed;
-        prevSmoothed = smoothed;
+        long total = tracker.total();
+        if (total <= stepCount) return;
+        stepCount = total;
+        LogFileWriter.logInfo(this, TAG, "Steps=" + total + " " + tracker);
+        if (stepCount >= 10) onTargetReached();
     }
 
     @Override
@@ -297,26 +138,30 @@ public class StepCounterService extends Service implements SensorEventListener {
             return;
         }
         
-        resetStepCount();
-        
-        int sensorDelay = SensorManager.SENSOR_DELAY_GAME;
-        
-        // Register all available sensors for ensemble evaluation
-        if (accelerometerSensor != null) {
-            boolean ok = sensorManager.registerListener(this, accelerometerSensor, sensorDelay);
-            LogFileWriter.logInfo(this, TAG, "Accelerometer registered: " + ok);
+        long start = android.os.SystemClock.elapsedRealtimeNanos();
+        boolean detector = register(stepDetectorSensor, SensorManager.SENSOR_DELAY_NORMAL);
+        boolean counter = register(stepCounterSensor, SensorManager.SENSOR_DELAY_NORMAL);
+        boolean motion = (detector == counter) && register(accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
+        if (!detector && !counter && !motion) {
+            LogFileWriter.logError(this, TAG, "No usable step sensors");
+            stopSelf();
+            return;
         }
-        if (useStepDetector) {
-            boolean ok = sensorManager.registerListener(this, stepDetectorSensor, sensorDelay);
-            LogFileWriter.logInfo(this, TAG, "Step detector registered: " + ok);
-        }
-        if (useStepCounter) {
-            boolean ok = sensorManager.registerListener(this, stepCounterSensor, sensorDelay);
-            LogFileWriter.logInfo(this, TAG, "Step counter registered: " + ok);
-        }
-        
+        tracker = new StepTracker(start, detector, counter, motion);
+        stepCount = 0;
         isCounting = true;
-        LogFileWriter.logInfo(this, TAG, "Step counting is now active (ensemble mode)");
+        LogFileWriter.logInfo(this, TAG, "Registered detector=" + detector
+                + " counter=" + counter + " motion=" + motion);
+    }
+
+    private boolean register(Sensor sensor, int delay) {
+        if (sensor == null) return false;
+        try {
+            return sensorManager.registerListener(this, sensor, delay, 0);
+        } catch (SecurityException denied) {
+            LogFileWriter.logWarning(this, TAG, "Permission denied for " + sensor.getName());
+            return false;
+        }
     }
 
     public void stopCounting() {
@@ -329,27 +174,6 @@ public class StepCounterService extends Service implements SensorEventListener {
 
     public long getStepCount() {
         return stepCount;
-    }
-
-    public void resetStepCount() {
-        stepCount = 0;
-        initialStepCounterValue = -1;
-        initialValueSet = false;
-        lastKnownStepCounterSteps = 0;
-        gravity[0] = 0;
-        gravity[1] = 0;
-        gravity[2] = 0;
-        // Reset ensemble window state
-        windowStartTime = 0;
-        accelPeakCountInWindow = 0;
-        stepDetectorEventsInWindow = 0;
-        stepCounterIncreasedInWindow = false;
-        stepCounterDeltaInWindow = 0;
-        prevSmoothed = 0;
-        prevPrevSmoothed = 0;
-        magBufIdx = 0;
-        magBufFilled = false;
-        for (int i = 0; i < MAG_BUFFER_SIZE; i++) magnitudeBuffer[i] = 0;
     }
 
     @Override

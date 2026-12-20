@@ -121,7 +121,7 @@ public class AlarmOverlayService extends Service {
         if (!overlayAdded || stepCountText == null || remainingStepsText == null) {
             return;
         }
-        int remaining = REQUIRED_STEPS - steps;
+        int remaining = Math.max(0, REQUIRED_STEPS - steps);
         stepCountText.setText("Steps taken: " + steps);
         remainingStepsText.setText("Steps remaining: " + remaining);
     }
