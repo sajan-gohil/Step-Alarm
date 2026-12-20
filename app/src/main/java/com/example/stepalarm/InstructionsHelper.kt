@@ -104,6 +104,10 @@ object InstructionsHelper {
         sb.append("3. Walk <b>10 clear, deliberate steps</b> to dismiss the alarm.<br>")
         sb.append("4. The screen will show your progress as sensor reports arrive.<br><br>")
 
+        sb.append("For personalized counting, open <b>⋮ → Calibrate step detection</b>. ")
+        sb.append("Follow the two short motion prompts, then count 20 steps yourself. ")
+        sb.append("Return there to recalibrate or restore defaults.<br><br>")
+
         // Section 3 – Walking tips
         sb.append("<big><b>How to Walk for Best Results</b></big><br>")
         sb.append("&#x2022; <b>Walk at a steady pace</b> — quick shuffles may not register.<br>")

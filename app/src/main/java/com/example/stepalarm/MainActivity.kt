@@ -243,6 +243,10 @@ class MainActivity : AppCompatActivity() {
                 switchPalette(ThemeManager.PALETTE_PURE_WHITE)
                 true
             }
+            R.id.calibrate -> {
+                startActivity(android.content.Intent(this, CalibrationActivity::class.java))
+                true
+            }
             R.id.how_to_use -> {
                 InstructionsHelper.show(this)
                 true

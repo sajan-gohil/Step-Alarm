@@ -2,7 +2,8 @@ package com.example.stepalarm;
 
 /** One alarm session. All times use Android's elapsed realtime in nanoseconds. */
 final class StepTracker {
-    private static final long MIN_INTERVAL = 250_000_000L;
+    private final long minInterval;
+    private final double threshold;
     private static final long MAX_INTERVAL = 1_500_000_000L;
     private final boolean hasDetector, hasCounter, hasMotion;
     private final long start;
@@ -12,7 +13,9 @@ final class StepTracker {
     private double gravity, filtered;
     private boolean armed, walking;
 
-    StepTracker(long start, boolean detector, boolean counter, boolean motion) {
+    StepTracker(long start, boolean detector, boolean counter, boolean motion, double threshold, long minInterval) {
+        this.threshold = threshold;
+        this.minInterval = minInterval;
         this.start = start;
         hasDetector = detector;
         hasCounter = counter;
@@ -20,7 +23,7 @@ final class StepTracker {
     }
 
     void detect(long time) {
-        if (time < start || (lastDetection >= 0 && time - lastDetection < MIN_INTERVAL)) return;
+        if (time < start || (lastDetection >= 0 && time - lastDetection < 250_000_000L)) return;
         lastDetection = time;
         detected++;
     }
@@ -52,10 +55,10 @@ final class StepTracker {
         gravity += dt / (0.75 + dt) * (magnitude - gravity);
         filtered += dt / (0.05 + dt) * (magnitude - gravity - filtered);
         if (filtered < 0.25) armed = true;
-        if (!armed || filtered < 1.2) return;
+        if (!armed || filtered < threshold) return;
         armed = false;
         long interval = time - lastPeak;
-        if (lastPeak >= 0 && interval < MIN_INTERVAL) return;
+        if (lastPeak >= 0 && interval < minInterval) return;
         // Hold isolated bumps until a second stride confirms the cadence.
         if (lastPeak < 0 || interval > MAX_INTERVAL) {
             walking = false;

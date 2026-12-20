@@ -141,13 +141,24 @@ public class StepCounterService extends Service implements SensorEventListener {
         long start = android.os.SystemClock.elapsedRealtimeNanos();
         boolean detector = register(stepDetectorSensor, SensorManager.SENSOR_DELAY_NORMAL);
         boolean counter = register(stepCounterSensor, SensorManager.SENSOR_DELAY_NORMAL);
-        boolean motion = (detector == counter) && register(accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
+        android.content.SharedPreferences profile = getSharedPreferences("step_profile", MODE_PRIVATE);
+        boolean calibrated = profile.contains("threshold");
+        boolean preferMotion = calibrated && detector != counter
+                && profile.getBoolean(detector ? "poorDetector" : "poorCounter", false);
+        boolean motion = (preferMotion || detector == counter)
+                && register(accelerometerSensor, SensorManager.SENSOR_DELAY_GAME);
         if (!detector && !counter && !motion) {
             LogFileWriter.logError(this, TAG, "No usable step sensors");
             stopSelf();
             return;
         }
-        tracker = new StepTracker(start, detector, counter, motion);
+        // Prefer calibrated motion over a lone sensor that failed the known walk.
+        if (motion && preferMotion) {
+            sensorManager.unregisterListener(this, detector ? stepDetectorSensor : stepCounterSensor);
+            detector = counter = false;
+        }
+        tracker = new StepTracker(start, detector, counter, motion,
+                profile.getFloat("threshold", 1.2f), profile.getLong("interval", 250_000_000L));
         stepCount = 0;
         isCounting = true;
         LogFileWriter.logInfo(this, TAG, "Registered detector=" + detector
