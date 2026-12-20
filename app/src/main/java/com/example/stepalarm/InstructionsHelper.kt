@@ -70,7 +70,7 @@ object InstructionsHelper {
     ) {
         val sensorMode: String
             get() = when {
-                hasStepDetector && hasAccelerometer -> "Ensemble (Step Detector + Accelerometer)"
+                hasStepDetector && hasStepCounter && hasAccelerometer -> "Hybrid (detector, counter and motion)"
                 hasStepDetector -> "Step Detector"
                 hasStepCounter -> "Step Counter"
                 hasAccelerometer -> "Accelerometer (fallback)"
@@ -102,14 +102,18 @@ object InstructionsHelper {
         sb.append("1. Set an alarm time from the main screen.<br>")
         sb.append("2. When the alarm fires, a full-screen alarm page appears.<br>")
         sb.append("3. Walk <b>10 clear, deliberate steps</b> to dismiss the alarm.<br>")
-        sb.append("4. The screen will show your progress in real time.<br><br>")
+        sb.append("4. The screen will show your progress as sensor reports arrive.<br><br>")
+
+        sb.append("For personalized counting, open <b>⋮ → Calibrate step detection</b>. ")
+        sb.append("Follow the two short motion prompts, then count 20 steps yourself. ")
+        sb.append("Return there to recalibrate or restore defaults.<br><br>")
 
         // Section 3 – Walking tips
         sb.append("<big><b>How to Walk for Best Results</b></big><br>")
-        sb.append("&#x2022; <b>Walk slowly and deliberately</b> — quick shuffles may not register.<br>")
+        sb.append("&#x2022; <b>Walk at a steady pace</b> — quick shuffles may not register.<br>")
         sb.append("&#x2022; Take <b>full strides</b>; each foot should clearly lift and land.<br>")
         sb.append("&#x2022; Keep the phone <b>in your hand or pocket</b> (not lying on a surface).<br>")
-        sb.append("&#x2022; Wait roughly <b>half a second</b> between each step for reliable counting.<br><br>")
+        sb.append("<br>")
 
         // Section 4 – Sensor info & disclaimers
         sb.append("<big><b>Your Device's Sensors</b></big><br>")
@@ -119,24 +123,18 @@ object InstructionsHelper {
         sb.append("&#x2022; Step Counter: <b>${if (info.hasStepCounter) "✓ Available" else "✗ Not available"}</b><br>")
         sb.append("&#x2022; Accelerometer: <b>${if (info.hasAccelerometer) "✓ Available" else "✗ Not available"}</b><br><br>")
 
-        sb.append("Active mode: <b>${info.sensorMode}</b><br><br>")
+        sb.append("Expected mode: <b>${info.sensorMode}</b><br><br>")
 
         // Mode-specific disclaimers
         when {
             info.hasStepDetector && info.hasAccelerometer -> {
-                sb.append("<i>Your device supports <b>ensemble mode</b> — the step detector and accelerometer ")
-                sb.append("work together to confirm each step. This provides the most accurate counting ")
-                sb.append("and filters out false triggers.</i><br><br>")
+                sb.append("<i>The app uses the middle of three step estimates. The first two steps may appear together while it checks your walking rhythm.</i><br><br>")
             }
             info.hasStepDetector -> {
-                sb.append("<i>Your device has a step detector but no accelerometer confirmation. ")
-                sb.append("Step counting should work well, but walk slowly to avoid jitter.</i><br><br>")
+                sb.append("<i>Steps appear as the detector reports them. A cumulative counter, if available, can fill in missed steps.</i><br><br>")
             }
             info.hasStepCounter -> {
-                sb.append("<i>Your device uses a cumulative step counter. ")
-                sb.append("<b>Steps may arrive in small batches</b> rather than one at a time — ")
-                sb.append("the count might jump by 2–3 at once. This is normal hardware behavior ")
-                sb.append("and does not affect the final count.</i><br><br>")
+                sb.append("<i>The first reading sets a starting point. Later readings may add several steps at once.</i><br><br>")
             }
             info.hasAccelerometer -> {
                 sb.append("<i>Your device is using <b>accelerometer-only mode</b> (no dedicated step sensor). ")

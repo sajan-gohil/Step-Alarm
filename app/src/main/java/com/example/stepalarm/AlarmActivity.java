@@ -47,7 +47,6 @@ public class AlarmActivity extends Activity {
             stepCounterService = binder.getService();
             isBound = true;
             LogFileWriter.logInfo(AlarmActivity.this, TAG, "StepCounterService obtained, starting counting");
-            stepCounterService.resetStepCount();
             stepCounterService.startCounting();
             startStepCountUpdates();
             LogFileWriter.logInfo(AlarmActivity.this, TAG, "Step counting started");
@@ -222,7 +221,7 @@ public class AlarmActivity extends Activity {
         }
 
         long steps = stepCounterService.getStepCount();
-        long remaining = REQUIRED_STEPS - steps;
+        long remaining = Math.max(0, REQUIRED_STEPS - steps);
 
         // Rate-limit logging to avoid flooding log file
         long now = System.currentTimeMillis();
